@@ -1,4 +1,11 @@
 const ArticleModel = require("../models/article_model")
+const deleteFromCloudinary = require("../utils/cloudinary_delete");
+
+const MAX_IMAGES = 5; // Keep in sync with the model
+
+// Converts the middleware's { filename, url } into the shape the model stores
+const toImageDocs = (files = []) =>
+    files.map((file) => ({ url: file.url, publicId: file.filename }));
 
 const postArticle = async(req, res, next) => {
     try {
@@ -13,6 +20,8 @@ const postArticle = async(req, res, next) => {
             data: newArticle
         })
     } catch (error) {
+        // Saving failed, so remove the already-uploaded images (no orphans)
+        await deleteFromCloudinary(images.map((img) => img.publicId));
         next(error)
     }
 }
@@ -67,30 +76,53 @@ const getArticleById = async(req, res, next) => {
 }
 
 const updateArticle = async(req, res, next) => {
-    try {
-        const update = await ArticleModel.findByIdAndUpdate(req.params.id, req.body, {
-            new: true,
-            runValidators: true
-        })
+    const newImages = toImageDocs(req.uploadedFiles);
+    const newIds = newImages.map((img) => img.publicId);
 
-        if(!update){
-            return res.status(404).json({message: "Article not found"})
+    try {
+        const article = req.article; // Loaded by requireOwnership
+        const removeIds = req.body.removeImages || [];
+
+        // Only images that really belong to THIS article can be removed
+        const removed = article.images.filter((img) => removeIds.includes(img.publicId));
+        const kept = article.images.filter((img) => !removeIds.includes(img.publicId));
+
+        // Enforce the total limit
+        if (kept.length + newImages.length > MAX_IMAGES) {
+            await deleteFromCloudinary(newIds); // Discard the images just uploaded
+            return res.status(400).json({
+                error: `An article can have at most ${MAX_IMAGES} images`
+            });
         }
+
+        // Only change text fields that were actually sent
+        if (req.body.title !== undefined) article.title = req.body.title;
+        if (req.body.content !== undefined) article.content = req.body.content;
+        article.images = [...kept, ...newImages];
+
+        await article.save(); // Runs the model's validation
+
+        // Delete removed images from Cloudinary only AFTER the database is updated
+        await deleteFromCloudinary(removed.map((img) => img.publicId));
+
+
         res.status(200).json({
             message: "Article updated",
             data: update
         })
     } catch (error) {
+        await deleteFromCloudinary(newIds);
         next(error)
     }
 }
 
 const deleteArticle = async(req, res, next) => {
     try {
-        const article = await ArticleModel.findByIdAndDelete(req.params.id);
-        if(!article){
-            return res.status(404).json({message: "Article not found"});
-        }
+        const article = req.article; // Loaded by requireOwnership
+        await article.deleteOne();
+
+        // Remove all of its images from Cloudinary too
+        await deleteFromCloudinary(article.images.map((img) => img.publicId));
 
         res.status(200).json({message: "Article deleted"});
     } catch (error) {

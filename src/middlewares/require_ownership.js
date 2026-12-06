@@ -9,6 +9,7 @@ const requireOwnership =  async(req, res, next) => {
         if(item.author.toString() !== req.user._id.toString()){
             return res.status(403).json({error: "Forbidden"});
         }
+        req.article = item;
         next();
     } catch (error) {
         next(error)

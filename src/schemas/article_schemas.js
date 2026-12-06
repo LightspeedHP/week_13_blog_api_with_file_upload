@@ -7,7 +7,8 @@ const postArticleSchema = Joi.object({
 
 const updateArticleSchema = Joi.object({
         title: Joi.string().min(5),
-        content: Joi.string().min(20)
+        content: Joi.string().min(20),
+        removeImages: Joi.array().items(Joi.string()).single()
 });
 
 module.exports = {
